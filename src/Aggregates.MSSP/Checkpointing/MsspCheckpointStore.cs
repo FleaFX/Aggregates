@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.ComponentModel;
+using System.Text;
 using Aggregates.Subscriptions;
 using MSSP;
 
@@ -8,6 +9,9 @@ namespace Aggregates.MSSP.Internal;
 /// <summary>
 /// An <see cref="ICheckpointStore"/> implementation that stores checkpoint positions in MSSP.
 /// Each subscription gets its own stream in the format <c>checkpoint-{subscriptionId}</c>.
+/// Every call to <see cref="StoreAsync"/> appends an event containing the position as a little-endian
+/// <see cref="ulong"/>; its metadata repeats the position as JSON (<c>{"position":42}</c>).
+/// <see cref="GetAsync"/> reads the position from the data of the last event in that stream.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -42,7 +46,9 @@ public sealed class MsspCheckpointStore(IMsspClient client) : ICheckpointStore {
         Span<byte> data = stackalloc byte[sizeof(ulong)];
         BinaryPrimitives.WriteUInt64LittleEndian(data, position);
 
-        var eventData = new EventData(CheckpointEventType, data.ToArray());
+        var metadata = Encoding.UTF8.GetBytes($$"""{"position":{{position}}}""");
+
+        var eventData = new EventData(CheckpointEventType, data.ToArray(), metadata);
         await client.AppendAsync(StreamName(subscriptionId), StreamRevision.Any, [eventData], cancellationToken);
     }
 

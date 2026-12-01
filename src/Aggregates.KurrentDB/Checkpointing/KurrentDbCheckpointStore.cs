@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Text;
 using Aggregates.Subscriptions;
 using KurrentDB.Client;
 
@@ -9,8 +10,10 @@ namespace Aggregates.KurrentDB.Internal;
 /// <summary>
 /// Persists subscription checkpoints in KurrentDB. Each subscription gets a dedicated stream
 /// named <c>checkpoint-{subscriptionId}</c>; every call to <see cref="StoreAsync"/> appends
-/// a new event containing the position as a little-endian <see cref="ulong"/>.
-/// <see cref="GetAsync"/> reads the last event in that stream.
+/// a new event containing the position as a little-endian <see cref="ulong"/>, with content type
+/// <c>application/octet-stream</c>. The event's metadata repeats the position as JSON
+/// (<c>{"position":42}</c>), so it is readable in the KurrentDB UI.
+/// <see cref="GetAsync"/> reads the position from the data of the last event in that stream.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -30,6 +33,7 @@ namespace Aggregates.KurrentDB.Internal;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class KurrentDbCheckpointStore(KurrentDBClient client) : ICheckpointStore {
     const string CheckpointEventType = "$aggregates-checkpoint";
+    const string CheckpointContentType = "application/octet-stream";
     static readonly StreamMetadata CheckpointStreamMetadata = new(maxCount: 1);
 
     // Streams whose metadata has been set by this instance. Setting it is idempotent, so a
@@ -59,7 +63,9 @@ public sealed class KurrentDbCheckpointStore(KurrentDBClient client) : ICheckpoi
         Span<byte> data = stackalloc byte[sizeof(ulong)];
         BinaryPrimitives.WriteUInt64LittleEndian(data, position);
 
-        var eventData = new EventData(Uuid.NewUuid(), CheckpointEventType, data.ToArray());
+        var metadata = Encoding.UTF8.GetBytes($$"""{"position":{{position}}}""");
+
+        var eventData = new EventData(Uuid.NewUuid(), CheckpointEventType, data.ToArray(), metadata, CheckpointContentType);
         var streamName = StreamName(subscriptionId);
 
         if (!_streamsWithMetadata.ContainsKey(streamName)) {
